@@ -7,6 +7,7 @@
 **Find every place where your repository's docs, configs, CI, containers and code contradict each other.**
 
 [![CI](https://github.com/harshith7002/truthlint/actions/workflows/ci.yml/badge.svg)](https://github.com/harshith7002/truthlint/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/truthlint)](https://pypi.org/project/truthlint/)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Offline](https://img.shields.io/badge/works-offline-success)
