@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-11
+
+### Added
+
+- `truthlint scan` with repository intelligence, 35 cross-file consistency rules, Truth Score and onboarding audit.
+- `truthlint report` (Markdown and JSON, including evidence, confidence and patches).
+- `truthlint explain` for findings (evidence in context) and rules.
+- `truthlint fix` (dry-run preview, `--output` patch export, `--interactive` consent-gated application).
+- `truthlint rules` and `truthlint inspect`.
+- `--deep` mode for heuristic checks; `[tool.truthlint]` / `.truthlint.toml` configuration; `truthlint-ignore` suppressions.
+- CI gates: `--fail-under` and `--fail-on`.
+- Sample repositories: `drifting-python-api`, `drifting-node-service`, `healthy-library`.

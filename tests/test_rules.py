@@ -1,0 +1,466 @@
+"""Each rule gets at least one positive case (finds the problem) and one negative
+case (does not raise a false positive on a consistent repository)."""
+
+from conftest import findings_for, rule_ids
+from truthlint.models import Confidence, Severity
+
+PYPROJECT = """
+[project]
+name = "demo"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["requests>=2"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+"""
+
+
+# ------------------------------------------------------------------ runtime
+
+
+def test_tr101_readme_claims_lower_python(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": PYPROJECT,
+            "README.md": "# Demo\n\n## Requirements\n\n- Python 3.8+\n",
+            "demo.py": "import requests\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL101")
+    assert f.severity == Severity.HIGH
+    assert {e.location.path for e in f.evidence} == {"README.md", "pyproject.toml"}
+    assert f.fix.edits and f.fix.edits[0].new == "Python 3.10+"
+
+
+def test_tr101_mention_without_requirement_context_is_ignored(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": PYPROJECT,
+            "README.md": "# Demo\n\nWe benchmarked against Python 3.8 last year.\n",
+            "demo.py": "import requests\n",
+        }
+    )
+    assert "TL101" not in rule_ids(run_scan(root))
+
+
+def test_tr101_docker_and_ci(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": PYPROJECT,
+            "demo.py": "import requests\n",
+            "Dockerfile": "FROM python:3.9-slim\nCOPY . .\n",
+            ".github/workflows/ci.yml": """
+            on: push
+            jobs:
+              t:
+                runs-on: ubuntu-latest
+                strategy:
+                  matrix:
+                    py: ["3.9", "3.12"]
+                steps:
+                  - uses: actions/setup-python@v5
+                    with:
+                      python-version: ${{ matrix.py }}
+            """,
+        }
+    )
+    msgs = [f.message for f in findings_for(run_scan(root), "TL101")]
+    assert any("Docker image uses Python 3.9" in m for m in msgs)
+    assert any(m.startswith("CI uses Python 3.9") for m in msgs)
+    assert not any("3.12" in m for m in msgs)
+
+
+def test_tr102_node_versions(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name": "x", "engines": {"node": ">=18"}, "scripts": {"test": "vitest"}}',
+            ".nvmrc": "16\n",
+            "Dockerfile": "FROM node:20-alpine\n",
+        }
+    )
+    found = findings_for(run_scan(root), "TL102")
+    assert len(found) == 1 and ".nvmrc" in found[0].message
+
+
+def test_tr103_container_drift(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": PYPROJECT,
+            "demo.py": "import requests\n",
+            ".python-version": "3.12.1\n",
+            "Dockerfile": "FROM python:3.10\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL103")
+    assert "3.12" in f.message and "3.10" in f.message
+
+
+# ------------------------------------------------------------------ commands
+
+
+def test_tr201_missing_npm_script_with_suggestion(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name": "x", "scripts": {"lint": "eslint .", "test": "jest"}}',
+            "README.md": "# X\n\n```bash\nnpm install\nnpm run lnt\nnpm test\n```\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL201")
+    assert "lnt" in f.message
+    assert f.fix.edits[0].old == "lnt" and f.fix.edits[0].new == "lint"
+
+
+def test_tr201_cd_into_subpackage(make_repo, run_scan):
+    root = make_repo(
+        {
+            "web/package.json": '{"name": "web", "scripts": {"dev": "vite"}}',
+            "README.md": "# X\n\n```bash\ncd web\nnpm run dev\n```\n",
+        }
+    )
+    result = run_scan(root)
+    assert "TL201" not in rule_ids(result) and "TL203" not in rule_ids(result)
+
+
+def test_tr202_missing_make_target(make_repo, run_scan):
+    root = make_repo(
+        {"Makefile": "test:\n\tpytest\n", "README.md": "```sh\nmake test\nmake docs\n```\n"}
+    )
+    (f,) = findings_for(run_scan(root), "TL202")
+    assert "docs" in f.message
+
+
+def test_tr203_missing_script_and_close_match(make_repo, run_scan):
+    root = make_repo({"scripts/seed.py": "", "README.md": "```bash\npython scripts/sed.py\n```\n"})
+    (f,) = findings_for(run_scan(root), "TL203")
+    assert "scripts/seed.py" in f.fix.summary
+
+
+def test_commands_created_by_earlier_steps_are_not_missing(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".env.example": "A=1\n",
+            "README.md": "```bash\npython -m venv .venv\nsource .venv/bin/activate\ncp .env.example .env\ncat .env\n```\n",
+        }
+    )
+    result = run_scan(root)
+    assert not [f for f in result.findings if f.rule_id.startswith("TL2")]
+
+
+def test_tr205_compose_service(make_repo, run_scan):
+    root = make_repo(
+        {
+            "compose.yaml": "services:\n  web:\n    image: nginx\n  db:\n    image: postgres\n",
+            "README.md": "```bash\ndocker compose up web worker\n```\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL205")
+    assert "worker" in f.message
+
+
+def test_tr206_undefined_extra(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": PYPROJECT,
+            "demo.py": "import requests\n",
+            "README.md": "```bash\npip install -e '.[dev]'\npip install '.[test]'\n```\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL206")
+    assert "[dev]" in f.message
+
+
+def test_tr207_wrong_package_manager(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name":"x"}',
+            "yarn.lock": "",
+            "README.md": "Install with yarn.\n\n```bash\nnpm install\n```\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL207")
+    assert f.fix.edits[0].new == "yarn install"
+
+
+def test_tr208_poetry_not_configured(make_repo, run_scan):
+    root = make_repo(
+        {
+            "requirements.txt": "flask\n",
+            "app.py": "import flask\n",
+            "README.md": "```bash\npoetry install\n```\n",
+        }
+    )
+    assert "TL208" in rule_ids(run_scan(root))
+
+
+def test_ci_working_directory_and_scripts(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name": "x", "scripts": {"build": "tsc"}}',
+            ".github/workflows/ci.yml": """
+            on: push
+            jobs:
+              a:
+                runs-on: ubuntu-latest
+                steps:
+                  - run: npm run build
+                  - run: npm run e2e
+                  - uses: ./.github/actions/setup
+              b:
+                runs-on: ubuntu-latest
+                defaults:
+                  run:
+                    working-directory: frontend
+                steps:
+                  - run: npm test
+            """,
+        }
+    )
+    result = run_scan(root)
+    assert any("e2e" in f.message for f in findings_for(result, "TL201"))
+    assert len(findings_for(result, "TL701")) == 2
+
+
+def test_npm_script_references_missing_file(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name":"x","scripts":{"seed":"node scripts/seed.js","build":"tsc && node dist/post.js"}}'
+        }
+    )
+    found = findings_for(run_scan(root), "TL203")
+    assert len(found) == 1 and "scripts/seed.js" in found[0].message  # dist/ is build output
+
+
+# ------------------------------------------------------------------ docs
+
+
+def test_tr301_links_and_anchors(make_repo, run_scan):
+    root = make_repo(
+        {
+            "docs/guide.md": "# Guide\n\n## Setup\n",
+            "README.md": "# X\n\n[ok](docs/guide.md#setup) [bad](docs/Guide.md) [anchor](#nope) [x](docs/guide.md#missing) [web](https://example.com)\n",
+        }
+    )
+    found = findings_for(run_scan(root), "TL301")
+    msgs = " ".join(f.message for f in found)
+    assert "docs/Guide.md" in msgs and "#nope" in msgs and "#missing" in msgs
+    assert len(found) == 3
+    case_fix = next(f for f in found if "Guide.md" in f.message)
+    assert case_fix.fix.edits and "docs/guide.md" in case_fix.fix.edits[0].new
+
+
+def test_tr302_paths_and_tr303_tree(make_repo, run_scan):
+    root = make_repo(
+        {
+            "src/app/main.py": "",
+            "src/app/util.py": "",
+            "tests/test_x.py": "",
+            "README.md": (
+                "Edit `src/app/config.py` and `src/app/main.py`. Owner `octocat/hello` uses `application/json`.\n\n"
+                "```\nproject/\n├── src/\n│   └── app/\n│       ├── main.py\n│       ├── util.py\n│       └── routes.py\n└── tests/\n    └── test_x.py\n```\n"
+            ),
+        }
+    )
+    result = run_scan(root)
+    (p,) = findings_for(result, "TL302")
+    assert "src/app/config.py" in p.message
+    (t,) = findings_for(result, "TL303")
+    assert "src/app/routes.py" in t.message
+
+
+# ------------------------------------------------------------------ env
+
+
+def test_tr401_and_tr402(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".env.example": "DATABASE_URL=\nUNUSED_THING=\n# OPTIONAL_FLAG=1\n",
+            "app.py": "import os\nDB = os.environ['DATABASE_URL']\nKEY = os.environ['API_KEY']\nFLAG = os.getenv('OPTIONAL_FLAG')\nHOME = os.getenv('HOME')\n",
+        }
+    )
+    result = run_scan(root)
+    (missing,) = findings_for(result, "TL401")
+    assert "API_KEY" in missing.message and missing.confidence == Confidence.HIGH
+    assert missing.fix.edits[0].kind == "append"
+    (unused,) = findings_for(result, "TL402")
+    assert "UNUSED_THING" in unused.message
+
+
+def test_tr403_no_example(make_repo, run_scan):
+    root = make_repo(
+        {
+            "index.js": "const a = process.env.API_TOKEN;\nconst b = process.env.SERVICE_URL;\n",
+            "package.json": '{"name":"x"}',
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL403")
+    assert f.fix.edits[0].kind == "create"
+
+
+def test_env_used_only_in_compose_is_documented(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".env.example": "TOKEN=\n",
+            "docker-compose.yml": "services:\n  a:\n    image: x\n    environment:\n      TOKEN: ${TOKEN}\n",
+        }
+    )
+    assert "TL402" not in rule_ids(run_scan(root))
+
+
+# ------------------------------------------------------------------ deps
+
+
+def test_tr502_undeclared_and_guarded_imports(make_repo, run_scan):
+    root = make_repo(
+        {
+            "requirements.txt": "requests\nPyYAML\n",
+            "pkg/__init__.py": "",
+            "pkg/core.py": "import requests, yaml, json\nimport pkg.core\nimport numpy\ntry:\n    import orjson\nexcept ImportError:\n    orjson = None\n",
+            "tests/test_core.py": "import pytest\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL502")
+    assert "numpy" in f.message
+
+
+def test_tr501_unused_with_mapping(make_repo, run_scan):
+    root = make_repo(
+        {
+            "requirements.txt": "beautifulsoup4\nPillow\nrequests\ngunicorn\npsycopg2-binary\n",
+            "app.py": "from bs4 import BeautifulSoup\nfrom PIL import Image\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL501")
+    assert "requests" in f.message  # gunicorn/psycopg2 are tools/drivers, not imports
+
+
+def test_tr505_dev_only_import(make_repo, run_scan):
+    root = make_repo({"pyproject.toml": PYPROJECT, "demo.py": "import requests\nimport pytest\n"})
+    assert "TL505" in rule_ids(run_scan(root))
+
+
+def test_js_dependencies(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name":"x","main":"src/a.js","dependencies":{"express":"4","lodash":"4","pg":"8"},"devDependencies":{"jest":"29"}}',
+            "src/a.js": "const express = require('express');\nimport fs from 'node:fs';\nimport path from 'path';\nimport axios from 'axios';\nimport local from './local';\nimport alias from '@/thing';\n",
+            "src/a.test.js": "const jest = require('jest');\n",
+        }
+    )
+    result = run_scan(root)
+    (undeclared,) = findings_for(result, "TL504")
+    assert "axios" in undeclared.message
+    (unused,) = findings_for(result, "TL503")
+    assert "lodash" in unused.message  # pg is a driver loaded by name
+
+
+# ------------------------------------------------------------------ containers
+
+
+def test_docker_checks(make_repo, run_scan):
+    root = make_repo(
+        {
+            "requirements.txt": "flask==3.0.0\n",
+            "app/__init__.py": "",
+            "app/main.py": "import flask\n",
+            ".dockerignore": "secrets/\n",
+            "secrets/key.pem": "x",
+            "Dockerfile": 'FROM python:3.12\nCOPY requirements.txt .\nRUN pip install -r requirements.txt && pip install flask==2.0.0\nCOPY config.yaml .\nCOPY secrets/ /secrets\nCOPY . .\nCMD ["python", "-m", "app.server"]\n',
+        }
+    )
+    result = run_scan(root)
+    msgs = " ".join(f.message for f in findings_for(result, "TL601"))
+    assert "config.yaml" in msgs and ".dockerignore" in msgs
+    assert "TL602" in rule_ids(result)
+    (cmd,) = findings_for(result, "TL604")
+    assert "app.server" in cmd.message
+
+
+def test_compose_references(make_repo, run_scan):
+    root = make_repo(
+        {
+            "docker-compose.yml": "services:\n  api:\n    build: ./api\n    env_file: config.env\n    depends_on: [cache]\n",
+        }
+    )
+    result = run_scan(root)
+    assert len(findings_for(result, "TL605")) == 3
+
+
+# ------------------------------------------------------------------ build
+
+
+def test_entry_points_and_manifest_files(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": '[project]\nname="t"\nreadme="README.rst"\nrequires-python=">=3.10"\ndependencies=[]\n[project.scripts]\nt = "t.cli:main"\nu = "t.gone:main"\n',
+            "t/__init__.py": "",
+            "t/cli.py": "def run():\n    pass\n",
+        }
+    )
+    result = run_scan(root)
+    msgs = [f.message for f in findings_for(result, "TL801")]
+    assert any("no top-level `main`" in m for m in msgs) and any("t.gone" in m for m in msgs)
+    assert "TL802" in rule_ids(result)
+
+
+def test_malformed_files_are_findings_not_crashes(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": "[project\nname=",
+            "package.json": "{not json",
+            ".github/workflows/x.yml": "jobs: [unclosed",
+        }
+    )
+    result = run_scan(root)
+    assert len(findings_for(result, "TL001")) == 3
+    assert all(f.severity == Severity.CRITICAL for f in findings_for(result, "TL001"))
+
+
+# ------------------------------------------------------------------ onboarding & suppression
+
+
+def test_onboarding_missing_setup_and_prereqs(make_repo, run_scan):
+    root = make_repo(
+        {"package.json": '{"name":"x"}', "pnpm-lock.yaml": "", "README.md": "# X\n\nA library.\n"}
+    )
+    result = run_scan(root)
+    assert "TL901" in rule_ids(result) and "TL902" in rule_ids(result)
+    assert result.onboarding.score < 60
+
+
+def test_inline_suppression(make_repo, run_scan):
+    root = make_repo(
+        {
+            "Makefile": "a:\n\ttrue\n",
+            "README.md": "```bash\nmake docs  # truthlint-ignore TL202\nmake other\n```\n",
+        }
+    )
+    result = run_scan(root)
+    assert [f.message for f in findings_for(result, "TL202")] == [
+        m for m in [f.message for f in findings_for(result, "TL202")] if "other" in m
+    ]
+    assert result.suppressed == 1
+
+
+def test_deep_only_rules_hidden_by_default(make_repo, run_scan):
+    root = make_repo({".env.example": "NOPE=\n", "app.py": "x = 1\n"})
+    assert "TL402" not in rule_ids(run_scan(root, deep=False))
+    assert "TL402" in rule_ids(run_scan(root, deep=True))
+
+
+def test_config_disable_and_exclude(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".truthlint.toml": 'disable = ["TL202"]\nexclude = ["legacy/**"]\n',
+            "Makefile": "a:\n\ttrue\n",
+            "README.md": "```bash\nmake nope\n```\n",
+            "legacy/README.md": "[x](missing.md)\n",
+        }
+    )
+    result = run_scan(root)
+    assert "TL202" not in rule_ids(result) and "TL301" not in rule_ids(result)
+
+
+def test_finding_ids_are_stable(make_repo, run_scan):
+    root = make_repo({"Makefile": "a:\n\ttrue\n", "README.md": "```bash\nmake nope\n```\n"})
+    assert [f.id for f in run_scan(root).findings] == [f.id for f in run_scan(root).findings]

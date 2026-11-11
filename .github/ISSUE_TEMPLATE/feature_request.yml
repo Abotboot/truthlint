@@ -1,0 +1,29 @@
+name: Feature or rule request
+description: Suggest a new contradiction truthlint should detect, or another improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: contradiction
+    attributes:
+      label: What contradiction (or feature) do you have in mind?
+      description: Which files disagree, and how does it hurt developers?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Real-world example
+      description: Links to repositories or snippets where this happened.
+  - type: textarea
+    id: verify
+    attributes:
+      label: How can it be verified statically?
+      description: truthlint never executes repository code. What evidence would prove the contradiction?
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to implement it?
+      options:
+        - "Yes"
+        - "Maybe, with guidance"
+        - "No"

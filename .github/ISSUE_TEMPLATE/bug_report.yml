@@ -1,0 +1,38 @@
+name: Bug report
+description: truthlint crashed, produced wrong output, or behaved unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! If truthlint reported a finding that is wrong, please use the **False positive** template instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the command you ran and the full output (use `TRUTHLINT_DEBUG=1` to print internal tracebacks).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: A public repository link or the smallest set of files that reproduces the problem.
+  - type: input
+    id: version
+    attributes:
+      label: truthlint version
+      placeholder: "truthlint --version"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and Python version
+      placeholder: "Ubuntu 24.04, Python 3.12.3"

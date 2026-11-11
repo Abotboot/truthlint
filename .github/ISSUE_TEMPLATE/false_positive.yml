@@ -1,0 +1,35 @@
+name: False positive
+description: truthlint reported a contradiction that isn't real
+labels: ["false-positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        False positives are the most valuable reports we get - thank you. Precision matters more to us than recall.
+  - type: input
+    id: rule
+    attributes:
+      label: Rule and finding ID
+      placeholder: "TL201-3FA2C1"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Finding output
+      description: Paste the output of `truthlint explain <ID>`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it wrong?
+      description: e.g. "the script is defined in a workspace package", "the variable is read implicitly by framework X".
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Minimal files to reproduce
+      description: The smallest snippet of each involved file.
