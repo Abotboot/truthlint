@@ -23,6 +23,7 @@ from .fixes import EditConflict, apply_finding, build_patches, finding_patches, 
 from .models import ScanResult, Severity
 from .render.json_report import render_json
 from .render.markdown import render_markdown
+from .render.sarif import render_sarif
 from .render.terminal import render_explain, render_finding, render_profile, render_scan
 from .rules import DEEP_ONLY, RULES
 
@@ -43,11 +44,16 @@ class ScanFormat(StrEnum):
     terminal = "terminal"
     json = "json"
     markdown = "markdown"
+    sarif = "sarif"
 
 
 class ReportFormat(StrEnum):
     markdown = "markdown"
     json = "json"
+    sarif = "sarif"
+
+
+_RENDERERS = {"markdown": render_markdown, "json": render_json, "sarif": render_sarif}
 
 
 PathArg = Annotated[Path, typer.Argument(help="Repository to analyse.", show_default=True)]
@@ -149,10 +155,8 @@ def scan(
     result = _do_scan(
         path, deep, exclude, no_gitignore, quiet=fmt != ScanFormat.terminal and output is None
     )
-    if fmt == ScanFormat.json:
-        _write(render_json(result), output)
-    elif fmt == ScanFormat.markdown:
-        _write(render_markdown(result), output)
+    if fmt != ScanFormat.terminal:
+        _write(_RENDERERS[fmt.value](result), output)
     else:
         if output:
             with open(output, "w", encoding="utf-8") as fh:
@@ -189,9 +193,9 @@ def report(
     exclude: ExcludeOpt = None,
     no_gitignore: NoIgnoreOpt = False,
 ) -> None:
-    """Generate a full Markdown or JSON report with evidence, confidence and patches."""
+    """Generate a full Markdown, JSON or SARIF report with evidence, confidence and patches."""
     result = _do_scan(path, deep, exclude, no_gitignore, quiet=output is None)
-    _write(render_markdown(result) if fmt == ReportFormat.markdown else render_json(result), output)
+    _write(_RENDERERS[fmt.value](result), output)
 
 
 @app.command()

@@ -86,6 +86,7 @@ truthlint fix                            # preview every available patch (dry ru
 truthlint fix --interactive              # review and apply patches one by one
 truthlint report --format markdown -o truthlint-report.md
 truthlint report --format json -o truthlint.json
+truthlint report --format sarif -o truthlint.sarif   # GitHub code scanning
 ```
 
 Try it on the bundled sample repositories:
@@ -143,6 +144,38 @@ jobs:
       - run: truthlint report --format markdown -o truthlint-report.md
         if: always()
 ```
+
+### GitHub code scanning (SARIF)
+
+`truthlint report --format sarif` writes [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html).
+Upload it and every contradiction shows up as an annotation on the exact line in pull requests, and in the
+repository's **Security → Code scanning** tab. The other side of each contradiction is attached as a related location.
+
+```yaml
+# .github/workflows/truthlint-sarif.yml
+name: truthlint (code scanning)
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  truthlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install truthlint
+      - run: truthlint report --format sarif -o truthlint.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: truthlint.sarif
+          category: truthlint
+```
+
+Severities map to SARIF levels as critical/high → `error`, medium → `warning`, low/info → `note`. Paths are
+relative to the repository root, and the report never embeds your local absolute path.
 
 Exit codes: `0` success · `1` a `--fail-under` / `--fail-on` gate tripped · `2` usage error.
 
@@ -206,7 +239,7 @@ The bundled [`examples/healthy-library`](examples/healthy-library) must always s
                     │               onboarding audit · suppression · scoring
                     ▼                              ▼
               ┌──────────────────────────────────────────────────────────┐
-              │ ScanResult → terminal (Rich) · Markdown · JSON · patches  │
+              │ ScanResult → Rich · Markdown · JSON · SARIF · patches    │
               └──────────────────────────────────────────────────────────┘
 ```
 
@@ -220,7 +253,7 @@ The bundled [`examples/healthy-library`](examples/healthy-library) must always s
 | `src/truthlint/onboarding.py` | Setup-instruction audit and onboarding score |
 | `src/truthlint/scoring.py` | Explainable Truth Score |
 | `src/truthlint/fixes.py` | Edit validation, unified diffs, consent-gated application |
-| `src/truthlint/render/` | Rich terminal UI, Markdown and JSON reports |
+| `src/truthlint/render/` | Rich terminal UI, Markdown, JSON and SARIF reports |
 | `src/truthlint/cli.py` | Typer commands |
 
 More detail in [docs/architecture.md](docs/architecture.md), including how to write a new rule.
@@ -242,7 +275,6 @@ truthlint scan .          # truthlint dogfoods itself
 
 - More ecosystems: Go modules, Cargo, Gemfile, Gradle/Maven version checks
 - `truthlint scan --diff origin/main` to report only findings introduced by a change
-- SARIF output for GitHub code scanning
 - Verifying CLI sub-commands documented in the README against argparse/Typer/Click definitions
 
 ## License
