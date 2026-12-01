@@ -5,11 +5,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- Backtick command substitution is masked like `$(...)`, so its contents are no longer parsed as a command (false missing-executable finding).
-- Recognize `tox.toml` as tox configuration, avoiding false TL208 findings for commands in repositories that use tox's native TOML format.
-
 ### Added
 
 - SARIF 2.1.0 output (`truthlint report --format sarif`, also `scan --format sarif`) for GitHub code scanning:
@@ -19,7 +14,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Backtick command substitution is masked like `$(...)`, so its contents are no longer parsed as a command (false missing-executable finding).
-
+- Recognize `tox.toml` as tox configuration, avoiding false TL208 findings for commands in repositories that use tox's native TOML format.
+- Ignore multiline Makefile variable bodies between `define` and `endef`, including nested definitions, instead of treating their contents as targets or recipes.
 
 ## [0.1.0] - 2026-11-11
 
