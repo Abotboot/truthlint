@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Backtick command substitution is masked like `$(...)`, so its contents are no longer parsed as a command (false missing-executable finding).
+- Recognize `tox.toml` as tox configuration, avoiding false TL208 findings for commands in repositories that use tox's native TOML format.
 
 ### Added
 
