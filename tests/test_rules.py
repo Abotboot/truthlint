@@ -163,6 +163,39 @@ def test_tr202_missing_make_target(make_repo, run_scan):
     assert "docs" in f.message
 
 
+def test_make_define_body_does_not_create_command_findings(make_repo, run_scan):
+    root = make_repo(
+        {
+            "Makefile": "define BROWSER_PYSCRIPT\n"
+            'webbrowser.open("file://" + "index.html")\n'
+            "fake:\n\tpython nonexistent.py\nendef\ndocs:\n\techo ok\n",
+            "README.md": "```sh\nmake docs\n```\n",
+        }
+    )
+    assert not findings_for(run_scan(root), "TL202")
+    assert not findings_for(run_scan(root), "TL203")
+
+
+def test_make_define_body_does_not_satisfy_documented_target(make_repo, run_scan):
+    root = make_repo(
+        {
+            "Makefile": "define CONTENT\nfake:\nendef\ndocs:\n\tpython missing.py\n",
+            "README.md": "```sh\nmake fake\n```\n",
+        }
+    )
+    result = run_scan(root)
+    (missing_target,) = findings_for(result, "TL202")
+    assert "fake" in missing_target.message
+    (missing_script,) = findings_for(result, "TL203")
+    assert "missing.py" in missing_script.message
+
+
+def test_make_recipe_after_define_is_still_checked(make_repo, run_scan):
+    root = make_repo({"Makefile": "docs:\ndefine CONTENT\n\tvalue\nendef\n\tpython missing.py\n"})
+    (missing_script,) = findings_for(run_scan(root), "TL203")
+    assert "missing.py" in missing_script.message
+
+
 def test_tr203_missing_script_and_close_match(make_repo, run_scan):
     root = make_repo({"scripts/seed.py": "", "README.md": "```bash\npython scripts/sed.py\n```\n"})
     (f,) = findings_for(run_scan(root), "TL203")
@@ -224,6 +257,39 @@ def test_tr208_poetry_not_configured(make_repo, run_scan):
         }
     )
     assert "TL208" in rule_ids(run_scan(root))
+
+
+@pytest.mark.parametrize("directory", ["", "package/"])
+@pytest.mark.parametrize(
+    ("config_name", "config_text"),
+    [
+        ("tox.ini", "[tox]\nenvlist = py312\n"),
+        ("tox.toml", 'env_list = ["py312"]\n'),
+        ("pyproject.toml", '[tool.tox]\nenv_list = ["py312"]\n'),
+        ("setup.cfg", "[tox:tox]\nenvlist = py312\n"),
+    ],
+)
+def test_tr208_recognizes_tox_configuration(
+    make_repo, run_scan, directory, config_name, config_text
+):
+    command = "cd package\ntox -e py312" if directory else "tox -e py312"
+    root = make_repo(
+        {
+            directory + config_name: config_text,
+            "README.md": f"```bash\n{command}\n```\n",
+        }
+    )
+
+    assert findings_for(run_scan(root), "TL208") == []
+
+
+@pytest.mark.parametrize("files", [{}, {"other/tox.toml": 'env_list = ["py312"]\n'}])
+def test_tr208_reports_missing_tox_configuration(make_repo, run_scan, files):
+    root = make_repo({**files, "README.md": "```bash\ntox -e py312\n```\n"})
+
+    (finding,) = findings_for(run_scan(root), "TL208")
+    assert "`tox`" in finding.message
+    assert {e.location.path for e in finding.evidence} == {"README.md"}
 
 
 def test_ci_working_directory_and_scripts(make_repo, run_scan):
